@@ -1,4 +1,84 @@
 <!doctype html><html><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+/* Вход через Google + хранение данных в Firebase Firestore.
+   Данные каждого аккаунта лежат в users/{uid}/... и недоступны другим.
+   Вставьте сюда настройки веб-приложения из Firebase Console (Project settings → Your apps).
+   Пока apiKey не заполнен, сайт работает по-старому: данные в браузере. */
+(function(){
+  var FIREBASE_CONFIG = {
+    apiKey: "AIzaSyBor9C5TYVeAzfTD8G7zRqV5GN-Ci6098E",
+    authDomain: "robo-finances.firebaseapp.com",
+    projectId: "robo-finances",
+    appId: "1:962088574303:web:45df50af69bb835b86eaea"
+  };
+  if (window.claude || typeof firebase === "undefined" || /^PASTE/.test(FIREBASE_CONFIG.apiKey)) return;
+  firebase.initializeApp(FIREBASE_CONFIG);
+  var auth = firebase.auth(), fs = firebase.firestore();
+
+  var ov = document.createElement("div");
+  ov.style.cssText = "position:fixed;inset:0;z-index:9999;background:#EEF2F1;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;color:#16201D";
+  ov.innerHTML = '<div style="background:#fff;border:1px solid #D8E0DD;border-radius:12px;padding:28px;max-width:340px;text-align:center">' +
+    '<h2 style="margin:0 0 8px">Робототехника: касса</h2>' +
+    '<p style="margin:0 0 18px;color:#5B6A65" id="authMsg">Войдите через Google, чтобы открыть данные.</p>' +
+    '<button id="authBtn" style="font-size:15px;padding:10px 18px;border-radius:8px;border:0;background:#0E7A6B;color:#fff;cursor:pointer">Войти через Google</button></div>';
+  document.body.appendChild(ov);
+  ov.querySelector("#authBtn").onclick = function(){
+    auth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(function(e){
+      ov.querySelector("#authMsg").textContent = "Не удалось войти: " + (e && e.message || e);
+    });
+  };
+
+  var userP = new Promise(function(resolve){
+    auth.onAuthStateChanged(function(u){
+      if (!u) { ov.style.display = "flex"; return; }
+      ov.style.display = "none";
+      var bar = document.createElement("div");
+      bar.style.cssText = "position:fixed;top:6px;right:8px;z-index:50;font:12px system-ui;background:#fff;border:1px solid #D8E0DD;border-radius:999px;padding:4px 10px;color:#16201D";
+      bar.append(u.email + " · ");
+      var out = document.createElement("a"); out.href = "#"; out.textContent = "Выйти";
+      out.onclick = function(e){ e.preventDefault(); auth.signOut().then(function(){ location.reload(); }); };
+      bar.append(out); document.body.appendChild(bar);
+      resolve(u);
+    });
+  });
+
+  function wrapDoc(ref){
+    return { id: ref.id, path: ref.path,
+      get: function(){ return ref.get(); },
+      set: function(b){ return ref.set(b); },
+      update: function(b){ var o = {}; Object.keys(b).forEach(function(k){ var v = b[k];
+        o[k] = (v && typeof v === "object" && v.__delete__ === true) ? firebase.firestore.FieldValue.delete() : v; });
+        return ref.update(o); },
+      delete: function(){ return ref.delete(); } };
+  }
+  function makeDb(uid){
+    var base = fs.collection("users").doc(uid);
+    return {
+      doc: function(path){ var p = String(path).split("/"); return wrapDoc(base.collection(p[0]).doc(p[1])); },
+      collection: function(c){ var col = base.collection(c);
+        return { path: c,
+          doc: function(id){ return wrapDoc(id ? col.doc(id) : col.doc()); },
+          get: function(){ return col.get(); },
+          onSnapshot: function(next, err){ return col.onSnapshot(next, err); } }; }
+    };
+  }
+  var downloads = { save: function(req){ return new Promise(function(res, rej){ try {
+    var d = req.data, blob = d instanceof Blob ? d : new Blob([d]);
+    var url = URL.createObjectURL(blob), a = document.createElement("a");
+    a.href = url; a.download = req.filename || "file"; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 4000); res({ status: "saved" });
+  } catch(e){ e.code = "unavailable"; rej(e); } }); } };
+  var user = { can: function(){ return Promise.resolve(true); }, canEdit: function(){ return true; }, isOwner: function(){ return true; } };
+  window.claude = { use: function(name){
+    if (name === "db") return userP.then(function(u){ return makeDb(u.uid); });
+    if (name === "downloads") return Promise.resolve(downloads);
+    if (name === "user") return Promise.resolve(user);
+    return Promise.resolve(null); } };
+})();
+</script>
 <script>
 /* Версия для GitHub Pages: подменяет возможности Claude-артефакта (db, downloads, user)
    на хранилище браузера. Остальной код кассы не меняется. */

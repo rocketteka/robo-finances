@@ -1,0 +1,27 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    // Bound document size (number of top-level fields) to limit abuse.
+    function validSize() {
+      return request.resource.data is map && request.resource.data.keys().size() <= 100;
+    }
+
+    match /users/{uid}/{collection}/{docId} {
+      allow read, delete: if isOwner(uid)
+        && collection in ['groups', 'students', 'payments', 'visits'];
+      allow create, update: if isOwner(uid)
+        && collection in ['groups', 'students', 'payments', 'visits']
+        && validSize();
+    }
+
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
