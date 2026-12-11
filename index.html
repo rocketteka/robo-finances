@@ -1,4 +1,4 @@
-<title>Робототехникаа: касса</title>
+<title>Робототехника: касса</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700&family=Golos+Text:wght@400;500;600&display=swap">
@@ -132,6 +132,11 @@ textarea{resize:vertical;min-height:60px}
 .imp-sum b{font-variant-numeric:tabular-nums}
 .drop{border:1.5px dashed var(--line);border-radius:10px;padding:18px;text-align:center;display:grid;gap:8px;justify-items:center;cursor:pointer}
 .drop.over{border-color:var(--accent);background:var(--panel-2)}
+.vtoggle{width:auto;flex:0 0 auto}
+.vtoggle label{padding:7px 12px;white-space:nowrap}
+.arch-tag{display:inline-block;font-size:11.5px;font-weight:600;color:var(--muted);background:var(--none-bg);border-radius:999px;padding:1px 8px;margin-left:6px;vertical-align:middle}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:13px;background:var(--panel-2);border:1px solid var(--line);border-radius:999px;padding:4px 6px 4px 12px}
+.chip button{padding:2px 8px;border:none;background:transparent;color:var(--muted)}
 /* ---------- адаптив ---------- */
 .kpi,.field,.grid2>*,.gcard,.due-card,.panel>*{min-width:0}
 input[type=date],input[type=time],input[type=number]{-webkit-appearance:none;appearance:none;min-height:40px;max-width:100%}
@@ -264,7 +269,7 @@ function h(tag,props,...kids){const el=document.createElement(tag);if(props)for(
 let toastT;function toast(msg){const t=$("#toast");t.textContent=msg;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,3200)}
 
 const S={groups:[],students:[],payments:[],visits:[],loaded:{},tab:"students",month:ym(todayISO()),canWrite:true,db:null,
-  payFilter:"month",visitDate:lastSunday(),studentGroup:"all"};
+  payFilter:"month",visitDate:lastSunday(),studentGroup:"all",stView:"active",payStudent:""};
 try{const t=localStorage.getItem("robo.tab");if(t)S.tab=t}catch(e){}
 
 /* ---------- derived ---------- */
@@ -448,6 +453,11 @@ function groupSelect(id,val,withAll){const s=h("select",{id});if(withAll)s.appen
 function tabStudents(body,act){
   const gs=groupSelect("fStGroup",S.studentGroup,true);gs.addEventListener("change",()=>{S.studentGroup=gs.value;renderTabs()});
   if(S.groups.length>1)act.append(gs);
+  const nArch=S.students.filter(s=>s.archived).length;
+  act.prepend(h("div",{class:"seg vtoggle",role:"radiogroup"},
+    h("label",null,h("input",{type:"radio",name:"stView",id:"stViewA",checked:S.stView!=="archive",onchange:()=>{S.stView="active";renderTabs()}}),"Занимаются"),
+    h("label",null,h("input",{type:"radio",name:"stView",id:"stViewR",checked:S.stView==="archive",onchange:()=>{S.stView="archive";renderTabs()}}),"Архив"+(nArch?" · "+nArch:""))));
+  if(S.stView==="archive"){tabArchive(body);return}
   if(S.canWrite)act.append(h("button",{class:"primary",onclick:()=>studentForm()},"+ Ученик"));
   let list=S.students.filter(s=>!s.archived&&(S.studentGroup==="all"||s.groupId===S.studentGroup));
   const order={due:0,none:1,soon:2,ok:3};
@@ -470,6 +480,7 @@ function tabStudents(body,act){
       h("td",{class:"r"},S.canWrite?h("div",{class:"actions"},
         h("button",{onclick:()=>paymentForm({studentId:s.id})},"+ Оплата"),
         h("button",{class:"ghost",onclick:()=>studentForm(s)},"Изменить"),
+        h("button",{class:"ghost",title:"Ушёл из группы — убрать из списков, сохранить историю оплат",onclick:()=>archiveStudent(s,true)},"В архив"),
         delBtn("Удалить ученика",()=>write("students/"+s.id,r=>r.delete()).then(ok=>ok&&toast("Ученик удалён")))):null)
     ));
   });
@@ -477,18 +488,51 @@ function tabStudents(body,act){
   body.append(h("p",{class:"hint",style:"margin:10px 0 0"},"Абонемент помесячный: оплата всегда к первой тренировке месяца. Если заплатили с опозданием, оплата всё равно закрывает этот месяц, а следующая — в начале следующего. «Скоро продлить» — осталась 1 тренировка или меньше недели."));
 }
 
+/* ---------- архив учеников ---------- */
+function archiveStudent(s,on){
+  return write("students/"+s.id,r=>r.update({archived:on,archivedAt:on?todayISO():""}))
+    .then(ok=>ok&&toast(on?"«"+s.name+"» в архиве. История оплат сохранена":"«"+s.name+"» снова в списке учеников"))}
+function tabArchive(body){
+  const list=S.students.filter(s=>s.archived&&(S.studentGroup==="all"||s.groupId===S.studentGroup))
+    .sort((a,b)=>(b.archivedAt||"").localeCompare(a.archivedAt||"")||(a.name||"").localeCompare(b.name||"","ru"));
+  if(!list.length){body.append(h("div",{class:"empty"},h("b",null,"В архиве никого нет"),
+    h("span",null,"Если ученик ушёл из группы, нажмите «В архив» в его строке. Он пропадёт из сводки, таймеров и посещений, а история оплат сохранится.")));return}
+  const tb=h("tbody");
+  list.forEach(s=>{const g=groupById(s.groupId);const ps=S.payments.filter(p=>p.studentId===s.id);
+    const months=[...new Set(ps.map(payMonth))].sort();const total=ps.reduce((a,p)=>a+(+p.amount||0),0);
+    tb.append(h("tr",null,
+      h("td",null,h("div",{style:"font-weight:600"},s.name),
+        s.phone?h("div",{class:"phone-line"},h("span",{class:"sub num"},s.phone),waBtn(s,null)):null,
+        s.note?h("div",{class:"sub"},s.note):null),
+      h("td",null,g?g.name:"—"),
+      h("td",null,months.length?(months.length===1?monthName(months[0]):monthName(months[0])+" – "+monthName(months[months.length-1])):"—",
+        months.length?h("div",{class:"sub"},months.length+" "+plural(months.length,"месяц","месяца","месяцев")+" оплачено"):null),
+      h("td",{class:"r num",style:"font-weight:600"},money(total),h("div",{class:"sub"},ps.length+" "+plural(ps.length,"оплата","оплаты","оплат"))),
+      h("td",{class:"num"},s.archivedAt?fmtDate(s.archivedAt):"—"),
+      h("td",{class:"r"},h("div",{class:"actions"},
+        S.canWrite?h("button",{onclick:()=>archiveStudent(s,false)},"Вернуть"):null,
+        ps.length?h("button",{class:"ghost",onclick:()=>{S.tab="payments";S.payFilter="all";S.payStudent=s.id;renderTabs()}},"Оплаты"):null,
+        S.canWrite?delBtn("Удалить ученика насовсем",()=>write("students/"+s.id,r=>r.delete()).then(ok=>ok&&toast("Ученик удалён"))):null))));
+  });
+  body.append(h("div",{class:"scroll"},rtable(h("thead",null,h("tr",null,h("th",null,"Ученик"),h("th",null,"Группа"),h("th",null,"Занимался"),h("th",{class:"r"},"Оплачено"),h("th",null,"В архиве с"),h("th",null,""))),tb)));
+  body.append(h("p",{class:"hint",style:"margin:10px 0 0"},"Ученики в архиве не попадают в сводку, таймеры и посещения. Их оплаты остаются во вкладке «Оплаты», на графике и в отчётах. «Вернуть» — если ученик снова пришёл."));
+}
+
 function tabPayments(body,act){
   const f=h("select",{id:"fPayRange"},h("option",{value:"month",selected:S.payFilter==="month"},"За выбранный месяц"),h("option",{value:"all",selected:S.payFilter==="all"},"Все оплаты"));
   f.addEventListener("change",()=>{S.payFilter=f.value;renderTabs()});act.append(f);
+  const onlySt=S.payStudent&&studentById(S.payStudent);
+  if(S.payStudent&&!onlySt)S.payStudent="";
+  if(onlySt)act.prepend(h("span",{class:"chip"},"Только: "+onlySt.name,h("button",{type:"button",title:"Показать всех",onclick:()=>{S.payStudent="";renderTabs()}},"✕")));
   if(S.canWrite)act.append(h("button",{class:"primary",onclick:()=>paymentForm({})},"+ Оплата"));
-  const list=S.payments.filter(p=>S.payFilter==="all"||ym(p.date||"")===S.month).sort((a,b)=>(b.date||"").localeCompare(a.date||"")||(b.createdAt||0)-(a.createdAt||0));
+  const list=S.payments.filter(p=>(S.payFilter==="all"||ym(p.date||"")===S.month)&&(!onlySt||p.studentId===onlySt.id)).sort((a,b)=>(b.date||"").localeCompare(a.date||"")||(b.createdAt||0)-(a.createdAt||0));
   $("#cPayments").textContent=list.length||"";
   if(!list.length){body.append(h("div",{class:"empty"},h("b",null,S.payFilter==="month"?"В этом месяце оплат нет":"Оплат пока нет"),
     h("span",null,"Отметьте, кто и как заплатил: наличными или переводом на Kaspi."),
     S.canWrite&&S.students.length?h("button",{class:"primary",onclick:()=>paymentForm({})},"+ Добавить оплату"):null));return}
   const tb=h("tbody");let sum=0;
   list.forEach(p=>{const s=studentById(p.studentId);sum+=+p.amount||0;
-    tb.append(h("tr",null,h("td",{class:"num"},fmtDate(p.date)),h("td",null,s?s.name:"Удалённый ученик",p.note?h("div",{class:"sub"},p.note):null),
+    tb.append(h("tr",null,h("td",{class:"num"},fmtDate(p.date)),h("td",null,s?s.name:"Удалённый ученик",s&&s.archived?h("span",{class:"arch-tag"},"архив"):null,p.note?h("div",{class:"sub"},p.note):null),
       h("td",null,h("span",{class:"method"},h("i",{style:"background:"+METHOD[p.method].c}),METHOD[p.method].t)),
       h("td",null,"за "+monthNameLower(payMonth(p)),h("div",{class:"sub"},(p.sessions||"")+" "+plural(+p.sessions||4,"тренировка","тренировки","тренировок")+((p.date||"")>(p.startFrom||"9")?" · с опозданием":""))),
       h("td",{class:"r num",style:"font-weight:600"},money(p.amount)),
@@ -527,6 +571,7 @@ function tabGroups(body,act){
   const grid=h("div",{class:"groups"});
   S.groups.slice().sort((a,b)=>((a.weekday??0)+(a.start||"")).localeCompare((b.weekday??0)+(b.start||""))).forEach(g=>{
     const n=S.students.filter(s=>s.groupId===g.id&&!s.archived).length;
+    const nAll=S.students.filter(s=>s.groupId===g.id).length;
     const day=h("select",{id:"gd_"+g.id,disabled:!S.canWrite,style:"width:auto"},...[0,1,2,3,4,5,6].map(i=>h("option",{value:i,selected:Number(g.weekday??0)===i},WD[i])));
     const t=h("input",{type:"time",id:"gt_"+g.id,value:g.start||"10:00",step:900,disabled:!S.canWrite});
     const end=h("span",{class:"muted num",style:"font-size:16px"},"– "+endTime(g.start,g.durationMin));
@@ -540,7 +585,7 @@ function tabGroups(body,act){
         h("dt",null,"Абонемент"),h("dd",null,"месяц · "+(g.price?money(g.price):"цена не указана")),
         h("dt",null,"Оплата"),h("dd",null,"к первой тренировке месяца")),
       S.canWrite?h("div",{class:"actions",style:"justify-content:flex-start"},h("button",{onclick:()=>groupForm(g)},"Изменить"),
-        n?h("span",{class:"hint",style:"align-self:center"},"Чтобы удалить, переведите учеников"):delBtn("Удалить группу",()=>write("groups/"+g.id,r=>r.delete()).then(ok=>ok&&toast("Группа удалена")))):null));
+        nAll?h("span",{class:"hint",style:"align-self:center"},n?"Чтобы удалить, переведите учеников":"В группе есть ученики из архива"):delBtn("Удалить группу",()=>write("groups/"+g.id,r=>r.delete()).then(ok=>ok&&toast("Группа удалена")))):null));
   });
   body.append(grid);
 }
@@ -646,9 +691,9 @@ function exportData(range){
   const payments=pays.map(p=>{const s=studentById(p.studentId);const g=s&&groupById(s.groupId);
     return{"Дата":dmy(p.date),"Ученик":s?s.name:"Удалённый ученик","Группа":g?g.name:"","Способ":METHOD[p.method]?METHOD[p.method].t:p.method,
       "Сумма":Number(p.amount)||0,"За месяц":monthName(payMonth(p)),"Тренировок":Number(p.sessions)||0,"Комментарий":p.note||""}});
-  const students=S.students.filter(s=>!s.archived).sort((a,b)=>(a.name||"").localeCompare(b.name||"","ru")).map(s=>{const sub=subOf(s);const g=groupById(s.groupId);
-    return{"Ученик":s.name,"Телефон":s.phone||"","Группа":g?g.name+" ("+WDs[g.weekday??0]+" "+g.start+")":"","Статус":STATE[sub.state],
-      "Осталось":sub.dueAt?sub.left+" из "+sub.total:"","Следующая оплата":sub.due?dmy(sub.due):"","Заметка":s.note||""}});
+  const students=S.students.slice().sort((a,b)=>(!!a.archived-!!b.archived)||(a.name||"").localeCompare(b.name||"","ru")).map(s=>{const sub=s.archived?{}:subOf(s);const g=groupById(s.groupId);
+    return{"Ученик":s.name,"Телефон":s.phone||"","Группа":g?g.name+" ("+WDs[g.weekday??0]+" "+g.start+")":"","Статус":s.archived?"В архиве":STATE[sub.state],
+      "Осталось":sub.dueAt?sub.left+" из "+sub.total:"","Следующая оплата":sub.due?dmy(sub.due):"","В архиве с":s.archivedAt?dmy(s.archivedAt):"","Заметка":s.note||""}});
   const byM={};S.payments.forEach(p=>{const k=ym(p.date||"");if(range!=="all"&&k!==S.month)return;byM[k]=byM[k]||{c:0,k:0,n:0};byM[k][p.method==="cash"?"c":"k"]+=Number(p.amount)||0;byM[k].n++});
   const months=Object.keys(byM).sort().map(k=>{const [y,m]=k.split("-").map(Number);return{"Месяц":MONTHS[m-1]+" "+y,"Наличные":byM[k].c,"Kaspi":byM[k].k,"Всего":byM[k].c+byM[k].k,"Оплат":byM[k].n}});
   const cash=pays.filter(p=>p.method==="cash").reduce((a,p)=>a+(+p.amount||0),0),kaspi=pays.filter(p=>p.method==="kaspi").reduce((a,p)=>a+(+p.amount||0),0);
@@ -748,7 +793,7 @@ function planFromTables(stRows,payRows){
     byName.set(k,ns);plan.students.push(ns);return ns};
   stRows.forEach(r=>{const name=pickRow(r,"Ученик","Имя");if(!name)return;
     if(byName.has(norm(name))){plan.skipped++;return}
-    ensure(name,{group:pickRow(r,"Группа"),fields:{phone:String(pickRow(r,"Телефон")||"").trim(),note:String(pickRow(r,"Заметка")||"").trim()}})});
+    ensure(name,{group:pickRow(r,"Группа"),fields:{phone:String(pickRow(r,"Телефон")||"").trim(),note:String(pickRow(r,"Заметка")||"").trim(),archived:norm(pickRow(r,"Статус"))==="в архиве",archivedAt:fromDmy(pickRow(r,"В архиве с"))}})});
   const seen=new Set(S.payments.map(p=>p.studentId+"|"+payMonth(p)+"|"+p.date+"|"+(+p.amount||0)));
   payRows.forEach((r,i)=>{const name=pickRow(r,"Ученик");const date=fromDmy(pickRow(r,"Дата"));const amount=Number(String(pickRow(r,"Сумма")).replace(/[^\d.,-]/g,"").replace(",","."))||0;
     if(!name||!date){plan.problems.push("строка "+(i+2)+": нет ученика или даты");return}
