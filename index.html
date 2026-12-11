@@ -1,3 +1,98 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<script>
+/* Версия для GitHub Pages: подменяет возможности Claude-артефакта (db, downloads, user)
+   на хранилище браузера. Остальной код кассы не меняется. */
+(function(){
+  if (window.claude) return; // внутри Claude работает настоящая база
+  var KEY = "robo-kassa-db-v1";
+  var COLS = ["groups","students","payments","visits"];
+  var mem = null, persistent = true;
+
+  function empty(){ var o = {}; COLS.forEach(function(c){ o[c] = {}; }); return o; }
+  function load(){
+    try { var raw = localStorage.getItem(KEY); var d = raw ? JSON.parse(raw) : empty();
+      COLS.forEach(function(c){ if (!d[c] || typeof d[c] !== "object") d[c] = {}; }); return d; }
+    catch(e){ persistent = false; return mem || empty(); }
+  }
+  var data = load();
+  function persist(){
+    if (!persistent) { mem = data; return; }
+    try { localStorage.setItem(KEY, JSON.stringify(data)); }
+    catch(e){ var err = new Error("в браузере закончилось место для данных"); err.code = "quota_exceeded"; throw err; }
+  }
+  function clone(o){ return JSON.parse(JSON.stringify(o)); }
+
+  var listeners = {}; COLS.forEach(function(c){ listeners[c] = []; });
+  function snapOf(col){
+    var ids = Object.keys(data[col] || {}).sort();
+    var docs = ids.map(function(id){ var body = Object.freeze(clone(data[col][id]));
+      return { id: id, exists: true, data: function(){ return body; }, metadata: { fromCache: false, hasPendingWrites: false } }; });
+    return { docs: docs, size: docs.length, empty: !docs.length, docChanges: function(){ return []; }, metadata: { fromCache: false, hasPendingWrites: false } };
+  }
+  function notify(col){ var s = snapOf(col); listeners[col].forEach(function(fn){ try { fn(s); } catch(e){ console.error(e); } }); }
+  function bad(msg){ var e = new Error(msg); e.code = "invalid_argument"; return e; }
+
+  function docRef(path){
+    var parts = String(path).split("/"); if (parts.length !== 2) throw new TypeError("путь документа: коллекция/id");
+    var col = parts[0], id = parts[1]; if (!data[col]) data[col] = {};
+    return {
+      id: id, path: path,
+      get: function(){ var d = data[col][id]; return Promise.resolve({ id: id, exists: !!d, data: function(){ return d ? clone(d) : undefined; } }); },
+      set: function(body){ return new Promise(function(res, rej){ try {
+        if (!body || typeof body !== "object" || Array.isArray(body)) throw bad("документ должен быть объектом");
+        data[col][id] = clone(body); persist(); res(); setTimeout(function(){ notify(col); }, 0); } catch(e){ rej(e); } }); },
+      update: function(body){ return new Promise(function(res, rej){ try {
+        if (!data[col][id]) throw bad("документ не найден");
+        var cur = data[col][id], b = clone(body);
+        Object.keys(b).forEach(function(k){ var v = b[k];
+          if (v && typeof v === "object" && v.__delete__ === true) delete cur[k]; else cur[k] = v; });
+        persist(); res(); setTimeout(function(){ notify(col); }, 0); } catch(e){ rej(e); } }); },
+      delete: function(){ return new Promise(function(res, rej){ try {
+        delete data[col][id]; persist(); res(); setTimeout(function(){ notify(col); }, 0); } catch(e){ rej(e); } }); }
+    };
+  }
+  var db = {
+    doc: docRef,
+    collection: function(col){
+      if (!data[col]) data[col] = {};
+      if (!listeners[col]) listeners[col] = [];
+      return {
+        path: col,
+        doc: function(id){ return docRef(col + "/" + (id || ("d" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7)))); },
+        get: function(){ return Promise.resolve(snapOf(col)); },
+        onSnapshot: function(next){ listeners[col].push(next); setTimeout(function(){ next(snapOf(col)); }, 0);
+          return function(){ listeners[col] = listeners[col].filter(function(f){ return f !== next; }); }; }
+      };
+    }
+  };
+  // изменения из другой вкладки этого же браузера
+  window.addEventListener("storage", function(e){ if (e.key !== KEY) return; data = load(); COLS.forEach(notify); });
+
+  var downloads = {
+    save: function(req){ return new Promise(function(res, rej){ try {
+      var d = req.data, blob = d instanceof Blob ? d : new Blob([d]);
+      var url = URL.createObjectURL(blob), a = document.createElement("a");
+      a.href = url; a.download = req.filename || "file"; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function(){ URL.revokeObjectURL(url); }, 4000); res({ status: "saved" });
+    } catch(e){ e.code = "unavailable"; rej(e); } }); }
+  };
+  var user = { can: function(){ return Promise.resolve(true); }, canEdit: function(){ return true; }, isOwner: function(){ return true; } };
+  var caps = { db: db, downloads: downloads, user: user };
+  window.claude = { use: function(name){ return Promise.resolve(caps[name] || null); } };
+
+  // плашка о том, где лежат данные
+  document.addEventListener("DOMContentLoaded", function(){
+    var wrap = document.querySelector(".wrap"), head = wrap && wrap.querySelector("header");
+    if (!head) return;
+    var note = document.createElement("div");
+    note.className = "ro"; note.id = "localNote";
+    note.textContent = persistent
+      ? "Данные хранятся только в этом браузере на этом устройстве. Регулярно делайте резервную копию: «Экспорт» → «Резервная копия (.json)». Перенести данные на другое устройство — «Импорт» этой копии."
+      : "Браузер не даёт сохранять данные (приватный режим?). Всё, что вы введёте, пропадёт после закрытия вкладки.";
+    head.insertAdjacentElement("afterend", note);
+  });
+})();
+</script>
 <title>Робототехника: касса</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -888,3 +983,5 @@ renderAll();
 })();
 })();
 </script>
+
+</body></html>
