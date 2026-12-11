@@ -212,7 +212,7 @@ input[type=date]::-webkit-date-and-time-value{text-align:left}
       <div class="upcoming" id="upcoming"></div>
     </div>
     <div style="display:grid;gap:8px">
-      <div class="row"><span class="label">Поступления за 6 месяцев</span>
+      <div class="row"><span class="label">Оплаты за 6 месяцев · по месяцу абонемента</span>
         <div class="legend"><span><i style="background:var(--cash)"></i>Наличные</span><span><i style="background:var(--kaspi)"></i>Kaspi</span></div></div>
       <div class="chartbox" id="chart"></div>
     </div>
@@ -343,11 +343,11 @@ function renderHeader(){
 }
 function renderKpis(){
   const [y,m]=S.month.split("-").map(Number);$("#monthName").textContent=MONTHS[m-1]+" "+y;
-  const ps=S.payments.filter(p=>ym(p.date||"")===S.month);
+  const ps=S.payments.filter(p=>payMonth(p)===S.month);
   const cash=ps.filter(p=>p.method==="cash").reduce((a,p)=>a+(+p.amount||0),0);
   const kaspi=ps.filter(p=>p.method==="kaspi").reduce((a,p)=>a+(+p.amount||0),0);
   const total=cash+kaspi;
-  const prev=S.payments.filter(p=>ym(p.date||"")===shiftYm(S.month,-1)).reduce((a,p)=>a+(+p.amount||0),0);
+  const prev=S.payments.filter(p=>payMonth(p)===shiftYm(S.month,-1)).reduce((a,p)=>a+(+p.amount||0),0);
   $("#kTotal").textContent=money(total);
   $("#kTotalS").textContent=ps.length+" "+plural(ps.length,"оплата","оплаты","оплат")+(prev?" · прошлый месяц "+money(prev):"");
   $("#kSplit").textContent=total?Math.round(cash/total*100)+"% / "+Math.round(kaspi/total*100)+"%":"—";
@@ -398,7 +398,7 @@ function renderUpcoming(){
 function renderChart(){
   const box=$("#chart");box.replaceChildren();
   const months=[];for(let i=5;i>=0;i--)months.push(shiftYm(S.month,-i));
-  const data=months.map(mm=>{const ps=S.payments.filter(p=>ym(p.date||"")===mm);
+  const data=months.map(mm=>{const ps=S.payments.filter(p=>payMonth(p)===mm);
     return{mm,cash:ps.filter(p=>p.method==="cash").reduce((a,p)=>a+(+p.amount||0),0),kaspi:ps.filter(p=>p.method==="kaspi").reduce((a,p)=>a+(+p.amount||0),0)}});
   const W=Math.max(280,box.clientWidth||600),H=200,L=58,R=8,T=12,B=26;
   const max=Math.max(...data.map(d=>d.cash+d.kaspi));
@@ -519,13 +519,13 @@ function tabArchive(body){
 }
 
 function tabPayments(body,act){
-  const f=h("select",{id:"fPayRange"},h("option",{value:"month",selected:S.payFilter==="month"},"За выбранный месяц"),h("option",{value:"all",selected:S.payFilter==="all"},"Все оплаты"));
+  const f=h("select",{id:"fPayRange"},h("option",{value:"month",selected:S.payFilter==="month"},"За выбранный месяц абонемента"),h("option",{value:"all",selected:S.payFilter==="all"},"Все оплаты"));
   f.addEventListener("change",()=>{S.payFilter=f.value;renderTabs()});act.append(f);
   const onlySt=S.payStudent&&studentById(S.payStudent);
   if(S.payStudent&&!onlySt)S.payStudent="";
   if(onlySt)act.prepend(h("span",{class:"chip"},"Только: "+onlySt.name,h("button",{type:"button",title:"Показать всех",onclick:()=>{S.payStudent="";renderTabs()}},"✕")));
   if(S.canWrite)act.append(h("button",{class:"primary",onclick:()=>paymentForm({})},"+ Оплата"));
-  const list=S.payments.filter(p=>(S.payFilter==="all"||ym(p.date||"")===S.month)&&(!onlySt||p.studentId===onlySt.id)).sort((a,b)=>(b.date||"").localeCompare(a.date||"")||(b.createdAt||0)-(a.createdAt||0));
+  const list=S.payments.filter(p=>(S.payFilter==="all"||payMonth(p)===S.month)&&(!onlySt||p.studentId===onlySt.id)).sort((a,b)=>(b.date||"").localeCompare(a.date||"")||(b.createdAt||0)-(a.createdAt||0));
   $("#cPayments").textContent=list.length||"";
   if(!list.length){body.append(h("div",{class:"empty"},h("b",null,S.payFilter==="month"?"В этом месяце оплат нет":"Оплат пока нет"),
     h("span",null,"Отметьте, кто и как заплатил: наличными или переводом на Kaspi."),
@@ -656,7 +656,7 @@ function paymentForm(p){
       const data={studentId:st.value,date:date.value,amount:Number(amount.value)||0,method:m,forMonth:fm,sessions:ds.length||4,startFrom:ds[0]||fm+"-01",validUntil:ds[ds.length-1]||fm+"-28",note:note.value.trim()};
       if(!data.date){toast("Укажите дату оплаты");return false}
       return write("payments/"+id,r=>editing?r.update(data):r.set({...data,createdAt:Date.now()})).then(ok=>{
-        if(ok){toast(editing?"Оплата изменена":"Оплата записана: "+money(data.amount)+", "+METHOD[m].t);if(!editing&&ym(data.date)!==S.month){S.month=ym(data.date);renderAll()}}return ok})},editing?"Сохранить":"Записать оплату");
+        if(ok){toast(editing?"Оплата изменена":"Оплата записана: "+money(data.amount)+", "+METHOD[m].t);if(!editing&&data.forMonth!==S.month){S.month=data.forMonth;renderAll()}}return ok})},editing?"Сохранить":"Записать оплату");
   upd();
 }
 
@@ -686,7 +686,7 @@ function loadScript(u){return loaded[u]||(loaded[u]=new Promise((res,rej)=>{cons
 async function loadLib(k){for(const alts of LIBS[k]){let err;for(const u of alts){try{await loadScript(u);err=null;break}catch(e){err=e}}if(err)throw err}}
 function dmy(s){if(!s)return"";const [y,m,d]=s.split("-");return d+"."+m+"."+y}
 function exportData(range){
-  const inRange=p=>range==="all"||ym(p.date||"")===S.month;
+  const inRange=p=>range==="all"||payMonth(p)===S.month;
   const pays=S.payments.filter(inRange).sort((a,b)=>(a.date||"").localeCompare(b.date||""));
   const payments=pays.map(p=>{const s=studentById(p.studentId);const g=s&&groupById(s.groupId);
     return{"Дата":dmy(p.date),"Ученик":s?s.name:"Удалённый ученик","Группа":g?g.name:"","Способ":METHOD[p.method]?METHOD[p.method].t:p.method,
@@ -694,7 +694,7 @@ function exportData(range){
   const students=S.students.slice().sort((a,b)=>(!!a.archived-!!b.archived)||(a.name||"").localeCompare(b.name||"","ru")).map(s=>{const sub=s.archived?{}:subOf(s);const g=groupById(s.groupId);
     return{"Ученик":s.name,"Телефон":s.phone||"","Группа":g?g.name+" ("+WDs[g.weekday??0]+" "+g.start+")":"","Статус":s.archived?"В архиве":STATE[sub.state],
       "Осталось":sub.dueAt?sub.left+" из "+sub.total:"","Следующая оплата":sub.due?dmy(sub.due):"","В архиве с":s.archivedAt?dmy(s.archivedAt):"","Заметка":s.note||""}});
-  const byM={};S.payments.forEach(p=>{const k=ym(p.date||"");if(range!=="all"&&k!==S.month)return;byM[k]=byM[k]||{c:0,k:0,n:0};byM[k][p.method==="cash"?"c":"k"]+=Number(p.amount)||0;byM[k].n++});
+  const byM={};S.payments.forEach(p=>{const k=payMonth(p);if(range!=="all"&&k!==S.month)return;byM[k]=byM[k]||{c:0,k:0,n:0};byM[k][p.method==="cash"?"c":"k"]+=Number(p.amount)||0;byM[k].n++});
   const months=Object.keys(byM).sort().map(k=>{const [y,m]=k.split("-").map(Number);return{"Месяц":MONTHS[m-1]+" "+y,"Наличные":byM[k].c,"Kaspi":byM[k].k,"Всего":byM[k].c+byM[k].k,"Оплат":byM[k].n}});
   const cash=pays.filter(p=>p.method==="cash").reduce((a,p)=>a+(+p.amount||0),0),kaspi=pays.filter(p=>p.method==="kaspi").reduce((a,p)=>a+(+p.amount||0),0);
   const [y,m]=S.month.split("-").map(Number);
